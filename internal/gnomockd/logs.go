@@ -108,11 +108,13 @@ func (c *logCollector) add(line []byte, truncated bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Every line counts for at least one byte (its line break), so that a
+	// container printing empty lines can't grow the list without limit.
 	c.lines = append(c.lines, s)
-	c.size += len(s)
+	c.size += len(s) + 1
 
 	for c.size > maxLogBytes && len(c.lines) > 1 {
-		c.size -= len(c.lines[0])
+		c.size -= len(c.lines[0]) + 1
 		c.lines[0] = ""
 		c.lines = c.lines[1:]
 		c.dropped++

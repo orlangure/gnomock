@@ -108,13 +108,26 @@ func TestSetupLogWriter_boundedRetention(t *testing.T) {
 	require.Regexp(t, `^\[\d+ earlier log lines dropped\]$`, logs[0])
 	require.Equal(t, "last", logs[len(logs)-1])
 
+	// Every kept line counts with its line break.
 	size := 0
 	for _, l := range logs[1:] {
-		size += len(l)
+		size += len(l) + 1
 	}
 
 	require.LessOrEqual(t, size, maxLogBytes)
 	require.Greater(t, size, maxLogBytes-len(line)-1)
+}
+
+// TestSetupLogWriter_emptyLines checks that empty lines count toward the
+// limit: they hold no bytes, but each one still takes a slot in the list.
+func TestSetupLogWriter_emptyLines(t *testing.T) {
+	t.Parallel()
+
+	logs := collect(t, strings.Repeat("\n", 2*maxLogBytes)+"last\n")
+
+	require.Regexp(t, `^\[\d+ earlier log lines dropped\]$`, logs[0])
+	require.Equal(t, "last", logs[len(logs)-1])
+	require.LessOrEqual(t, len(logs), maxLogBytes)
 }
 
 // TestSetupLogWriter_closedAfterDone checks that writes fail instead of
