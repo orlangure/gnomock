@@ -70,6 +70,7 @@ func (p *P) setDefaults() {
 
 func (p *P) initf(ctx context.Context, c *gnomock.Container) error {
 	addr := c.Address(gnomock.DefaultPort)
+
 	client, closeClient := newClient(ctx, addr)
 	defer closeClient()
 
@@ -85,6 +86,7 @@ func (p *P) initf(ctx context.Context, c *gnomock.Container) error {
 
 func healthcheck(ctx context.Context, c *gnomock.Container) error {
 	addr := c.Address(gnomock.DefaultPort)
+
 	client, closeClient := newClient(ctx, addr)
 	defer closeClient()
 

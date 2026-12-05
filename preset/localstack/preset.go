@@ -188,20 +188,9 @@ func (p *P) healthPath() (string, error) {
 		legacyPath  = "/health"
 	)
 
-	parts := strings.Split(p.Version, ".")
-	if len(parts) != 3 {
+	version, ok := plainVersion(p.Version)
+	if !ok {
 		return currentPath, nil
-	}
-
-	var version [3]int
-
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil {
-			return currentPath, nil
-		}
-
-		version[i] = n
 	}
 
 	major, minor, patch := version[0], version[1], version[2]
@@ -214,6 +203,26 @@ func (p *P) healthPath() (string, error) {
 	default:
 		return currentPath, nil
 	}
+}
+
+// plainVersion returns the three numbers of an x.y.z version. ok is false
+// for any other format.
+func plainVersion(v string) (version [3]int, ok bool) {
+	parts := strings.Split(v, ".")
+	if len(parts) != len(version) {
+		return version, false
+	}
+
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return version, false
+		}
+
+		version[i] = n
+	}
+
+	return version, true
 }
 
 type healthResponse struct {

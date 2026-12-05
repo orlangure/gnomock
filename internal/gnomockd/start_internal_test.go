@@ -69,12 +69,13 @@ func goldenOptions() gnomock.Options {
 	}
 }
 
-// decodeRequest decodes body exactly like startHandler does.
-func decodeRequest(t *testing.T, presetName string, body []byte) (*startRequest, error) {
+// decodeRequest decodes body exactly like startHandler does for a postgres
+// start request.
+func decodeRequest(t *testing.T, body []byte) (*startRequest, error) {
 	t.Helper()
 
-	p := registry.Find(presetName)
-	require.NotNil(t, p, presetName)
+	p := registry.Find("postgres")
+	require.NotNil(t, p)
 
 	return decodeStartRequest(p, bytes.NewReader(body))
 }
@@ -130,7 +131,7 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 	t.Run("decoded like startHandler", func(t *testing.T) {
 		t.Parallel()
 
-		sr, err := decodeRequest(t, "postgres", body)
+		sr, err := decodeRequest(t, body)
 		require.NoError(t, err)
 
 		// The preset is decoded into the registered concrete type.
@@ -157,7 +158,7 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 	t.Run("applied with WithOptions", func(t *testing.T) {
 		t.Parallel()
 
-		sr, err := decodeRequest(t, "postgres", body)
+		sr, err := decodeRequest(t, body)
 		require.NoError(t, err)
 
 		got := &gnomock.Options{}
@@ -176,7 +177,7 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 	t.Run("applied like startHandler", func(t *testing.T) {
 		t.Parallel()
 
-		sr, err := decodeRequest(t, "postgres", body)
+		sr, err := decodeRequest(t, body)
 		require.NoError(t, err)
 
 		got := &gnomock.Options{}
@@ -218,7 +219,7 @@ func TestRequestOptionsHostAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sr, err := decodeRequest(t, "postgres", body)
+			sr, err := decodeRequest(t, body)
 			require.NoError(t, err)
 
 			// gnomock.Start applies the preset's own options first, like k3s
@@ -281,7 +282,7 @@ func TestStartRequestTimeoutEncoding(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sr, err := decodeRequest(t, "postgres", []byte(tt.body))
+			sr, err := decodeRequest(t, []byte(tt.body))
 
 			if tt.wantErr {
 				// Assert the error type rather than encoding/json's message,
