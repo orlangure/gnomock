@@ -20,14 +20,15 @@ below are the ones that can change behavior or break a build.
    that runs past `WithTimeout` (for example a large `WithQueriesFile`
    migration or a big `WithData` set) now fails with a context error instead
    of finishing late.
-5. **`WithOptions` and gnomockd honor every documented field.** `privileged`,
+5. **`WithOptions` and gnomockd honor the documented fields.** `privileged`,
    `cmd`, `entrypoint`, `disable_cleanup`, `use_local_images_first`, `auth`,
    `host_mounts`, `extraHosts`, `reuse`, `customImage` and `user` used to be
    silently ignored. They are now applied, also for Go callers that pass a
    populated `Options` to `WithOptions`. Unset new fields don't override
    options applied earlier. `Debug` and `ContainerName` keep their old
-   behavior: `WithOptions` always replaces them, even when unset. See the security section in `docs/server.md`: an exposed
-   gnomockd can now start privileged containers with host mounts.
+   behavior: `WithOptions` always replaces them, even when unset.
+   `privileged` and `host_mounts` stay Go-only: gnomockd still ignores them
+   in `/start` requests. See the security section in `docs/server.md`.
 6. **Pull failures fail at pull time.** An unknown tag or a denied pull now
    fails with `can't pull image: ...` and the daemon's message, instead of a
    later `can't create container: ... No such image`. Code that matched the old

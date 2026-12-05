@@ -520,7 +520,9 @@ components:
           example: gnomock
         privileged:
           type: boolean
-          description: Runs a container in privileged mode.
+          description: >
+            Ignored by the server. Privileged mode can only be set from Go
+            code, with `gnomock.WithPrivileged`.
         cmd:
           type: array
           description: Command and its arguments to execute on container startup.
@@ -552,12 +554,10 @@ components:
         host_mounts:
           type: object
           description: >
-            Host paths to bind-mount into the container. Keys are host paths,
-            values are paths inside the container.
+            Ignored by the server. Host paths can only be mounted from Go
+            code, with `gnomock.WithHostMounts`.
           additionalProperties:
             type: string
-          example:
-            /home/gnomock/project/testdata: /data
         extraHosts:
           type: array
           description: >

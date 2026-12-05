@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,17 +41,20 @@ var withOptionsFields = []string{
 	"User",
 }
 
-// goldenOptions is what the golden start request decodes into.
+// goOnlyFields lists the gnomock.Options fields the server ignores in
+// requests: only Go callers can set them.
+var goOnlyFields = []string{"Privileged", "HostMounts"}
+
+// goldenOptions is what the golden start request decodes into. The request
+// sets privileged and host_mounts too, and the server drops them.
 func goldenOptions() gnomock.Options {
 	return gnomock.Options{
 		Timeout:             60 * time.Second,
 		Env:                 []string{"FOO=foo", "BAR=bar"},
 		Debug:               true,
-		Privileged:          true,
 		ContainerName:       "gnomock-golden",
 		Cmd:                 []string{"postgres", "-c", "fsync=off"},
 		Entrypoint:          []string{"docker-entrypoint.sh"},
-		HostMounts:          map[string]string{"/tmp/gnomock-src": "/data"},
 		DisableAutoCleanup:  true,
 		UseLocalImagesFirst: true,
 		CustomNamedPorts: gnomock.NamedPorts{
@@ -64,19 +68,14 @@ func goldenOptions() gnomock.Options {
 	}
 }
 
-// decodeStartRequest decodes body exactly like startHandler does.
-func decodeStartRequest(t *testing.T, presetName string, body []byte) (*startRequest, error) {
+// decodeRequest decodes body exactly like startHandler does.
+func decodeRequest(t *testing.T, presetName string, body []byte) (*startRequest, error) {
 	t.Helper()
 
 	p := registry.Find(presetName)
 	require.NotNil(t, p, presetName)
 
-	sr := &startRequest{Preset: p}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-
-	err := decoder.Decode(&sr)
-
-	return sr, err
+	return decodeStartRequest(p, bytes.NewReader(body))
 }
 
 func exportedOptionsFields() []reflect.StructField {
@@ -130,7 +129,7 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 	t.Run("decoded like startHandler", func(t *testing.T) {
 		t.Parallel()
 
-		sr, err := decodeStartRequest(t, "postgres", body)
+		sr, err := decodeRequest(t, "postgres", body)
 		require.NoError(t, err)
 
 		// The preset is decoded into the registered concrete type.
@@ -147,17 +146,40 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 		require.Equal(t, goldenOptions(), sr.Options)
 
 		// Every exported field must be set by the golden body, so that the
-		// WithOptions assertions below are meaningful.
+		// WithOptions assertions below are meaningful. The Go-only fields
+		// are set in the body too, and must be dropped.
 		v := reflect.ValueOf(sr.Options)
 		for _, f := range exportedOptionsFields() {
+			if slices.Contains(goOnlyFields, f.Name) {
+				require.True(t, v.FieldByIndex(f.Index).IsZero(), "%s must be ignored in requests", f.Name)
+				continue
+			}
+
 			require.False(t, v.FieldByIndex(f.Index).IsZero(), "golden body leaves %s unset", f.Name)
 		}
+	})
+
+	t.Run("go-only options set by the preset survive", func(t *testing.T) {
+		t.Parallel()
+
+		sr, err := decodeRequest(t, "postgres", body)
+		require.NoError(t, err)
+
+		// gnomock.Start applies the preset's own options before the request
+		// options, like k3s does with WithPrivileged.
+		got := &gnomock.Options{}
+		gnomock.WithPrivileged()(got)
+		gnomock.WithHostMounts("/preset-src", "/preset-dst")(got)
+		gnomock.WithOptions(&sr.Options)(got)
+
+		require.True(t, got.Privileged)
+		require.Equal(t, map[string]string{"/preset-src": "/preset-dst"}, got.HostMounts)
 	})
 
 	t.Run("applied with WithOptions", func(t *testing.T) {
 		t.Parallel()
 
-		sr, err := decodeStartRequest(t, "postgres", body)
+		sr, err := decodeRequest(t, "postgres", body)
 		require.NoError(t, err)
 
 		got := &gnomock.Options{}
@@ -204,7 +226,7 @@ func TestStartRequestTimeoutEncoding(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sr, err := decodeStartRequest(t, "postgres", []byte(tt.body))
+			sr, err := decodeRequest(t, "postgres", []byte(tt.body))
 
 			if tt.wantErr {
 				// Assert the error type rather than encoding/json's message,

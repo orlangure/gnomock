@@ -16,11 +16,11 @@ it anywhere other than a local machine or a disposable CI runner:
 - **It controls your Docker daemon.** The server runs with the host's Docker
   socket mounted, so whoever can reach its port can start containers on the
   host.
-- **Requests can ask for host-level access.** `/start` requests honor the
-  `privileged`, `host_mounts`, `customImage`, `cmd`, `entrypoint`, `user` and
-  `auth` options (older versions silently ignored most of them). A single
-  request can start a privileged container of any image with any host path
-  mounted, which is equivalent to root access on the Docker host.
+- **Requests choose what runs.** `/start` requests honor the `customImage`,
+  `cmd`, `entrypoint`, `user` and `auth` options (older versions silently
+  ignored most of them), so a request can run any image with any command.
+  The server ignores `privileged` and `host_mounts`: only Go code can set
+  them, with `gnomock.WithPrivileged` and `gnomock.WithHostMounts`.
 
 Keep the port private: publish it on the loopback interface only (for example
 `-p 127.0.0.1:23042:23042`), don't publish it on shared or public networks,
