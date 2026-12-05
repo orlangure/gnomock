@@ -45,16 +45,17 @@ var withOptionsFields = []string{
 // requests: only Go callers can set them.
 var goOnlyFields = []string{"Privileged", "HostMounts"}
 
-// goldenOptions is what the golden start request decodes into. The request
-// sets privileged and host_mounts too, and the server drops them.
+// goldenOptions is what the golden start request decodes into.
 func goldenOptions() gnomock.Options {
 	return gnomock.Options{
 		Timeout:             60 * time.Second,
 		Env:                 []string{"FOO=foo", "BAR=bar"},
 		Debug:               true,
+		Privileged:          true,
 		ContainerName:       "gnomock-golden",
 		Cmd:                 []string{"postgres", "-c", "fsync=off"},
 		Entrypoint:          []string{"docker-entrypoint.sh"},
+		HostMounts:          map[string]string{"/tmp/gnomock-src": "/data"},
 		DisableAutoCleanup:  true,
 		UseLocalImagesFirst: true,
 		CustomNamedPorts: gnomock.NamedPorts{
@@ -146,34 +147,11 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 		require.Equal(t, goldenOptions(), sr.Options)
 
 		// Every exported field must be set by the golden body, so that the
-		// WithOptions assertions below are meaningful. The Go-only fields
-		// are set in the body too, and must be dropped.
+		// assertions below are meaningful.
 		v := reflect.ValueOf(sr.Options)
 		for _, f := range exportedOptionsFields() {
-			if slices.Contains(goOnlyFields, f.Name) {
-				require.True(t, v.FieldByIndex(f.Index).IsZero(), "%s must be ignored in requests", f.Name)
-				continue
-			}
-
 			require.False(t, v.FieldByIndex(f.Index).IsZero(), "golden body leaves %s unset", f.Name)
 		}
-	})
-
-	t.Run("go-only options set by the preset survive", func(t *testing.T) {
-		t.Parallel()
-
-		sr, err := decodeRequest(t, "postgres", body)
-		require.NoError(t, err)
-
-		// gnomock.Start applies the preset's own options before the request
-		// options, like k3s does with WithPrivileged.
-		got := &gnomock.Options{}
-		gnomock.WithPrivileged()(got)
-		gnomock.WithHostMounts("/preset-src", "/preset-dst")(got)
-		gnomock.WithOptions(&sr.Options)(got)
-
-		require.True(t, got.Privileged)
-		require.Equal(t, map[string]string{"/preset-src": "/preset-dst"}, got.HostMounts)
 	})
 
 	t.Run("applied with WithOptions", func(t *testing.T) {
@@ -185,7 +163,7 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 		got := &gnomock.Options{}
 		gnomock.WithOptions(&sr.Options)(got)
 
-		// Every field reaches the options gnomock.Start uses.
+		// Every field reaches the options of a Go caller.
 		src, dst := reflect.ValueOf(sr.Options), reflect.ValueOf(*got)
 
 		for _, f := range exportedOptionsFields() {
@@ -194,6 +172,83 @@ func TestStartRequestGoldenOptions(t *testing.T) {
 
 		require.Equal(t, goldenOptions(), *got)
 	})
+
+	t.Run("applied like startHandler", func(t *testing.T) {
+		t.Parallel()
+
+		sr, err := decodeRequest(t, "postgres", body)
+		require.NoError(t, err)
+
+		got := &gnomock.Options{}
+		requestOptions(&sr.Options)(got)
+
+		// Every field but the Go-only ones reaches the options gnomock.Start
+		// uses.
+		src, dst := reflect.ValueOf(sr.Options), reflect.ValueOf(*got)
+
+		for _, f := range exportedOptionsFields() {
+			if slices.Contains(goOnlyFields, f.Name) {
+				require.True(t, dst.FieldByIndex(f.Index).IsZero(), "%s must be ignored in requests", f.Name)
+				continue
+			}
+
+			require.Equal(t, src.FieldByIndex(f.Index).Interface(), dst.FieldByIndex(f.Index).Interface(), f.Name)
+		}
+
+		// The request itself is left as it was decoded.
+		require.Equal(t, goldenOptions(), sr.Options)
+	})
+}
+
+func TestRequestOptionsHostAccess(t *testing.T) {
+	t.Parallel()
+
+	body, err := os.ReadFile(goldenStartRequest)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name   string
+		preset []gnomock.Option
+	}{
+		{name: "privileged preset", preset: []gnomock.Option{gnomock.WithPrivileged()}},
+		{name: "preset with host mounts", preset: []gnomock.Option{gnomock.WithHostMounts("/preset-src", "/preset-dst")}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sr, err := decodeRequest(t, "postgres", body)
+			require.NoError(t, err)
+
+			// gnomock.Start applies the preset's own options first, like k3s
+			// does with WithPrivileged, WithEntrypoint and others.
+			want := &gnomock.Options{}
+			for _, opt := range tt.preset {
+				opt(want)
+			}
+
+			gnomock.WithEntrypoint("/bin/preset")(want)
+			gnomock.WithCommand("serve")(want)
+
+			got := *want
+			requestOptions(&sr.Options)(&got)
+
+			// The preset keeps its host access, and the request can't change
+			// what runs with it.
+			require.Equal(t, want.Privileged, got.Privileged)
+			require.Equal(t, want.HostMounts, got.HostMounts)
+			require.Equal(t, []string{"/bin/preset"}, got.Entrypoint)
+			require.Equal(t, []string{"serve"}, got.Cmd)
+			require.Empty(t, got.CustomImage)
+			require.Empty(t, got.User)
+
+			// Everything else in the request still applies.
+			require.Equal(t, sr.Options.ContainerName, got.ContainerName)
+			require.Equal(t, sr.Options.Env, got.Env)
+			require.Equal(t, sr.Options.Timeout, got.Timeout)
+		})
+	}
 }
 
 func TestStartRequestTimeoutEncoding(t *testing.T) {

@@ -19,8 +19,14 @@ it anywhere other than a local machine or a disposable CI runner:
 - **Requests choose what runs.** `/start` requests honor the `customImage`,
   `cmd`, `entrypoint`, `user` and `auth` options (older versions silently
   ignored most of them), so a request can run any image with any command.
-  The server ignores `privileged` and `host_mounts`: only Go code can set
-  them, with `gnomock.WithPrivileged` and `gnomock.WithHostMounts`.
+- **Privileged mode and host mounts are Go-only.** The server ignores the
+  `privileged` and `host_mounts` options: only Go code can set them, with
+  `gnomock.WithPrivileged` and `gnomock.WithHostMounts`.
+- **The `kubernetes` preset always runs privileged.** k3s needs it. For this
+  preset the server also ignores `customImage`, `cmd`, `entrypoint` and
+  `user`, so a request can't replace what runs in the privileged container.
+  A client still gets admin access to that cluster, which is close to root
+  access on the Docker host.
 
 Keep the port private: publish it on the loopback interface only (for example
 `-p 127.0.0.1:23042:23042`), don't publish it on shared or public networks,

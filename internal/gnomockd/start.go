@@ -33,7 +33,7 @@ func startHandler() http.HandlerFunc {
 
 		c, err := gnomock.Start(
 			p,
-			gnomock.WithOptions(&sr.Options),
+			requestOptions(&sr.Options),
 			gnomock.WithLogWriter(logWriter),
 			gnomock.WithContext(r.Context()),
 		)
@@ -69,16 +69,33 @@ func decodeStartRequest(p gnomock.Preset, body io.Reader) (*startRequest, error)
 		return nil, err
 	}
 
-	dropGoOnlyOptions(&sr.Options)
-
 	return sr, nil
 }
 
-// dropGoOnlyOptions clears the options that only Go callers can set.
-// Privileged mode and host mounts give a container root access to the Docker
-// host, so the server ignores them in requests. A preset that needs them
-// (k3s runs privileged) sets them itself.
-func dropGoOnlyOptions(o *gnomock.Options) {
-	o.Privileged = false
-	o.HostMounts = nil
+// requestOptions applies the options of a /start request, like
+// gnomock.WithOptions, except for the options that would give an HTTP client
+// root access to the Docker host:
+//
+//   - Privileged and HostMounts are ignored. Only Go callers can set them.
+//   - CustomImage, Entrypoint, Cmd and User are ignored when the preset itself
+//     runs privileged or mounts host paths (k3s does). Otherwise a request
+//     could replace what runs inside that privileged container.
+//
+// gnomock.Start applies the preset's own options first, so they are already
+// in o when this option runs.
+func requestOptions(req *gnomock.Options) gnomock.Option {
+	return func(o *gnomock.Options) {
+		opts := *req
+		opts.Privileged = false
+		opts.HostMounts = nil
+
+		if o.Privileged || len(o.HostMounts) > 0 {
+			opts.CustomImage = ""
+			opts.Entrypoint = nil
+			opts.Cmd = nil
+			opts.User = ""
+		}
+
+		gnomock.WithOptions(&opts)(o)
+	}
 }

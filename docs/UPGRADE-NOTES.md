@@ -28,7 +28,9 @@ below are the ones that can change behavior or break a build.
    options applied earlier. `Debug` and `ContainerName` keep their old
    behavior: `WithOptions` always replaces them, even when unset.
    `privileged` and `host_mounts` stay Go-only: gnomockd still ignores them
-   in `/start` requests. See the security section in `docs/server.md`.
+   in `/start` requests. For a preset that runs privileged on its own (k3s),
+   gnomockd also ignores `customImage`, `cmd`, `entrypoint` and `user`. See
+   the security section in `docs/server.md`.
 6. **Pull failures fail at pull time.** An unknown tag or a denied pull now
    fails with `can't pull image: ...` and the daemon's message, instead of a
    later `can't create container: ... No such image`. Code that matched the old

@@ -1233,7 +1233,9 @@ components:
           example:
             - --disable=traefik
       description: >
-        This object describes a k3s container.
+        This object describes a k3s container. It always runs in privileged
+        mode, so the server ignores the `customImage`, `cmd`, `entrypoint`
+        and `user` options for this preset.
 
     cockroachdb-request:
       type: object
