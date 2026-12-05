@@ -1,8 +1,10 @@
 package k3s_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/orlangure/gnomock"
 	"github.com/orlangure/gnomock/preset/k3s"
 	"github.com/stretchr/testify/assert"
 )
@@ -64,4 +66,38 @@ func TestWithVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestServerFlagsAreArguments(t *testing.T) {
+	p := &k3s.P{
+		Port: 48443,
+		K3sServerFlags: []string{
+			"--disable=traefik",
+			"--kubelet-arg fail-cgroupv1=false",
+			"; touch /tmp/injected",
+		},
+	}
+
+	opts := &gnomock.Options{}
+	for _, opt := range p.Options() {
+		opt(opts)
+	}
+
+	// /bin/sh -c <script> k3s <flags...>
+	assert.GreaterOrEqual(t, len(opts.Entrypoint), 4)
+	assert.Equal(t, []string{"/bin/sh", "-c"}, opts.Entrypoint[:2])
+
+	script := opts.Entrypoint[2]
+	assert.True(t, strings.HasSuffix(script, `/bin/k3s server --https-listen-port 48443 "$@"`), script)
+	assert.NotContains(t, script, "traefik")
+	assert.NotContains(t, script, "injected")
+
+	// Each flag is an argument of its own, split on whitespace. The shell
+	// passes them to k3s as they are, and never runs them.
+	assert.Equal(t, []string{
+		"k3s",
+		"--disable=traefik",
+		"--kubelet-arg", "fail-cgroupv1=false",
+		";", "touch", "/tmp/injected",
+	}, opts.Entrypoint[3:])
 }
