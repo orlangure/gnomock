@@ -31,6 +31,10 @@ const (
 	defaultStopTimeoutSec     = 1
 	duplicateContainerPattern = `Conflict. The container name "(?:.+?)" is already in use by container "(\w+)". You have to remove \(or rename\) that container to be able to reuse that name.` // nolint:lll
 	dockerSockAddr            = "/var/run/docker.sock"
+
+	// failedContainerRemoveTimeout bounds the removal of a container that
+	// failed to start.
+	failedContainerRemoveTimeout = 30 * time.Second
 )
 
 var duplicateContainerRegexp = regexp.MustCompile(duplicateContainerPattern)
@@ -152,25 +156,67 @@ func (d *docker) startContainer(ctx context.Context, image string, ports NamedPo
 
 	sidecarChan, cleanupCancel := d.setupContainerCleanup(resp.ID, cfg)
 
-	_, err = d.client.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{})
+	container, err := d.runContainer(ctx, resp.ID, ports, sidecarChan)
 	if err != nil {
 		cleanupCancel()
-		return nil, fmt.Errorf("can't start container %s: %w", resp.ID, err)
-	}
+		d.removeFailedContainer(resp.ID, cfg)
 
-	container, err := d.waitForContainerNetwork(ctx, resp.ID, ports)
-	if err != nil {
-		cleanupCancel()
-		return nil, fmt.Errorf("container network isn't ready: %w", err)
-	}
-
-	if sidecar, ok := <-sidecarChan; ok {
-		container.ID = generateID(container.ID, sidecar)
+		return nil, err
 	}
 
 	d.log.Infow("container started", "container", container)
 
 	return container, nil
+}
+
+// runContainer starts a created container, and waits for its network and for
+// its cleanup sidecar.
+func (d *docker) runContainer(
+	ctx context.Context,
+	id string,
+	ports NamedPorts,
+	sidecarChan <-chan string,
+) (*Container, error) {
+	_, err := d.client.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("can't start container %s: %w", id, err)
+	}
+
+	container, err := d.waitForContainerNetwork(ctx, id, ports)
+	if err != nil {
+		return nil, fmt.Errorf("container network isn't ready: %w", err)
+	}
+
+	// The sidecar starts with its own context and timeout (it has to outlive
+	// this call), so a slow sidecar must not hold the start past its deadline.
+	select {
+	case sidecar, ok := <-sidecarChan:
+		if ok {
+			container.ID = generateID(container.ID, sidecar)
+		}
+	case <-ctx.Done():
+		return nil, fmt.Errorf("container cleanup isn't ready: %w", ctx.Err())
+	}
+
+	return container, nil
+}
+
+// removeFailedContainer removes a container that was created but didn't
+// start. Nothing else would do it: the caller gets no container to stop, and
+// the cleanup sidecar may not be running yet. In debug mode the container is
+// kept for inspection, like a container that fails later during the start.
+func (d *docker) removeFailedContainer(id string, cfg *Options) {
+	if cfg.Debug {
+		return
+	}
+
+	// The start context may be expired or canceled already.
+	ctx, cancel := context.WithTimeout(context.Background(), failedContainerRemoveTimeout)
+	defer cancel()
+
+	if err := d.removeContainer(ctx, id); err != nil {
+		d.log.Warnw("can't remove a container that failed to start", "container", id, "error", err)
+	}
 }
 
 func (d *docker) setupContainerCleanup(id string, cfg *Options) (chan string, context.CancelFunc) {
