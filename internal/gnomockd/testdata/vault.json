@@ -1,6 +1,6 @@
 {
   "preset": {
-    "version": "2.1",
+    "version": "2.2",
     "auth_token": "gnomock-vault-token",
     "auth": [
       {
