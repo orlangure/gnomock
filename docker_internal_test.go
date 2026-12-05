@@ -645,3 +645,20 @@ func TestDuplicateContainerID(t *testing.T) {
 		})
 	}
 }
+
+func TestContainerIDByName(t *testing.T) {
+	t.Parallel()
+
+	// The daemon's name filter matches substrings, so a lookup of "db" lists
+	// all of these.
+	containers := []container.Summary{
+		{ID: "backup", Names: []string{"/db-backup"}},
+		{ID: "prefixed", Names: []string{"/my-db"}},
+		{ID: "exact", Names: []string{"/db-alias", "/db"}},
+	}
+
+	require.Equal(t, "exact", containerIDByName(containers, "db"))
+	require.Equal(t, "backup", containerIDByName(containers, "db-backup"))
+	require.Empty(t, containerIDByName(containers, "d"))
+	require.Empty(t, containerIDByName(nil, "db"))
+}

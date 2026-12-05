@@ -9,12 +9,14 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -77,25 +79,32 @@ func (d *docker) isExistingLocalImage(ctx context.Context, image string) (bool, 
 	return false, nil
 }
 
-// hasMatchingRepoTag reports whether any of the local image repoTags refers
-// to the requested image. Tags without a repository namespace are matched as
-// "library/<tag>" suffixes of the requested image.
+// hasMatchingRepoTag reports whether any of the local image repoTags names
+// the requested image. Both sides are compared as fully qualified references:
+// "postgres:16", "library/postgres:16" and "docker.io/library/postgres:16"
+// are the same image, and an image with the same path in another registry or
+// namespace is not.
 func hasMatchingRepoTag(image string, repoTags []string) bool {
+	want := qualifiedImage(image)
+
 	for _, repoTag := range repoTags {
-		if image == repoTag {
-			return true
-		}
-
-		if !strings.Contains(repoTag, "/") {
-			repoTag = "library/" + repoTag
-		}
-
-		if strings.HasSuffix(image, repoTag) {
+		if qualifiedImage(repoTag) == want {
 			return true
 		}
 	}
 
 	return false
+}
+
+// qualifiedImage returns the image reference with its registry, namespace
+// and tag spelled out. A reference that can't be parsed is returned as is.
+func qualifiedImage(image string) string {
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return image
+	}
+
+	return reference.TagNameOnly(named).String()
 }
 
 func (d *docker) pullImage(ctx context.Context, image string, cfg *Options) error {
@@ -435,16 +444,34 @@ func (d *docker) findReusableContainer(
 			Add("ancestor", image).
 			Add("status", "running"),
 	})
-	if err != nil || len(result.Items) < 1 {
+	if err != nil {
 		return nil, false, err
 	}
 
-	container, err := d.waitForContainerNetwork(ctx, result.Items[0].ID, ports)
+	id := containerIDByName(result.Items, cfg.ContainerName)
+	if id == "" {
+		return nil, false, nil
+	}
+
+	container, err := d.waitForContainerNetwork(ctx, id, ports)
 	if err != nil {
 		return nil, false, err
 	}
 
 	return container, true, nil
+}
+
+// containerIDByName returns the ID of the container called exactly name, or
+// an empty string. The daemon's name filter matches substrings, so a lookup
+// of "db" also lists "db-backup".
+func containerIDByName(containers []container.Summary, name string) string {
+	for _, c := range containers {
+		if slices.Contains(c.Names, "/"+name) {
+			return c.ID
+		}
+	}
+
+	return ""
 }
 
 func (d *docker) boundNamedPorts(inspectResp container.InspectResponse, namedPorts NamedPorts) (NamedPorts, error) {

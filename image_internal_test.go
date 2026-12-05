@@ -92,77 +92,68 @@ func TestHasMatchingRepoTag(t *testing.T) {
 			want:     false,
 		},
 		{
-			// Current behavior: the dangling placeholder is compared like any
-			// other tag, so an exact string match is reported as found.
+			// The placeholder is not a valid reference, so it is compared as a
+			// plain string.
 			name:     "dangling image tag vs dangling placeholder",
 			image:    "<none>:<none>",
 			repoTags: []string{"<none>:<none>"},
 			want:     true,
 		},
 		{
-			// Current behavior: "library/postgres:16" is not a suffix of
-			// "library/xpostgres:16", so this is correctly not a match.
 			name:     "repo name that ends with the local repo name",
 			image:    "docker.io/library/xpostgres:16",
 			repoTags: []string{"postgres:16"},
 			want:     false,
 		},
 		{
-			// Current behavior: suffix matching ignores namespace boundaries,
-			// so "foolibrary/postgres:16" matches the local "postgres:16".
 			name:     "namespace that ends with library",
 			image:    "docker.io/foolibrary/postgres:16",
 			repoTags: []string{"postgres:16"},
-			want:     true,
+			want:     false,
 		},
 		{
-			// Current behavior: suffix matching ignores namespace boundaries,
-			// so "notorlangure/..." matches the local "orlangure/...".
 			name:     "namespace that ends with the local namespace",
 			image:    "docker.io/notorlangure/gnomock-test-image:latest",
 			repoTags: []string{"orlangure/gnomock-test-image:latest"},
-			want:     true,
+			want:     false,
 		},
 		{
-			// Current behavior: the registry host is ignored, so an image from
-			// another registry matches a local Docker Hub image.
+			// Skipping the pull here would fail later with "No such image".
 			name:     "different registry vs short local tag",
 			image:    "registry.example.com/library/postgres:16",
 			repoTags: []string{"postgres:16"},
-			want:     true,
+			want:     false,
 		},
 		{
-			// Current behavior: the registry host is ignored for namespaced
-			// images too.
 			name:     "different registry vs local tag without registry",
 			image:    "registry.example.com/orlangure/gnomock-test-image:latest",
 			repoTags: []string{"orlangure/gnomock-test-image:latest"},
+			want:     false,
+		},
+		{
+			name:     "same registry, fully qualified on both sides",
+			image:    "registry.example.com/library/postgres:16",
+			repoTags: []string{"postgres:16", "registry.example.com/library/postgres:16"},
 			want:     true,
 		},
 		{
-			// Current behavior: a fully qualified local tag (as some image
-			// stores may report it) does not match a short requested image.
+			// Some image stores report fully qualified tags.
 			name:     "short image vs fully qualified local tag",
 			image:    "postgres:16",
 			repoTags: []string{"docker.io/library/postgres:16"},
-			want:     false,
+			want:     true,
 		},
 		{
-			// Current behavior: a requested image without a tag does not match
-			// the local "latest" tag. StartCustom never passes such an image
-			// because buildImage appends ":latest" first.
 			name:     "image without tag vs latest local tag",
 			image:    "postgres",
 			repoTags: []string{"postgres:latest"},
-			want:     false,
+			want:     true,
 		},
 		{
-			// Current behavior: a requested tagless image matches a local
-			// image that is also tagless only by exact string comparison.
-			name:     "image without tag vs local tag without tag",
+			name:     "image without tag vs another local tag",
 			image:    "postgres",
-			repoTags: []string{"postgres"},
-			want:     true,
+			repoTags: []string{"postgres:16"},
+			want:     false,
 		},
 	}
 
