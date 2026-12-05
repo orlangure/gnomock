@@ -70,9 +70,8 @@ func (p *P) setDefaults() {
 
 func (p *P) initf(ctx context.Context, c *gnomock.Container) error {
 	addr := c.Address(gnomock.DefaultPort)
-	client := newClient(ctx, addr)
-
-	defer func() { _ = client.Close() }()
+	client, closeClient := newClient(ctx, addr)
+	defer closeClient()
 
 	for k, v := range p.Values {
 		err := client.Set(ctx, k, v, 0).Err()
@@ -86,9 +85,8 @@ func (p *P) initf(ctx context.Context, c *gnomock.Container) error {
 
 func healthcheck(ctx context.Context, c *gnomock.Container) error {
 	addr := c.Address(gnomock.DefaultPort)
-	client := newClient(ctx, addr)
-
-	defer func() { _ = client.Close() }()
+	client, closeClient := newClient(ctx, addr)
+	defer closeClient()
 
 	_, err := client.Ping(ctx).Result()
 
@@ -100,14 +98,23 @@ func healthcheck(ctx context.Context, c *gnomock.Container) error {
 // context.Background() for socket reads and writes, so a command could
 // outlive gnomock's start timeout. That option only turns a deadline into
 // socket deadlines, so the client is also closed when ctx is canceled, which
-// unblocks a command waiting for a reply. Closing it again later is harmless.
-func newClient(ctx context.Context, addr string) *redisclient.Client {
+// unblocks a command waiting for a reply.
+//
+// The caller must call the returned function when it is done with the client.
+// It closes the client and stops watching ctx: the healthcheck runs many times
+// with the same ctx, and every watcher left behind would keep its client alive
+// until that ctx ends.
+func newClient(ctx context.Context, addr string) (*redisclient.Client, func()) {
 	client := redisclient.NewClient(&redisclient.Options{
 		Addr:                  addr,
 		ContextTimeoutEnabled: true,
 	})
 
-	context.AfterFunc(ctx, func() { _ = client.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 
-	return client
+	return client, func() {
+		stop()
+
+		_ = client.Close()
+	}
 }
