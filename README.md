@@ -145,6 +145,8 @@ Some of the listed versions are not tested in CI at the moment:
 - **MongoDB `8.0` and `8.3`** don't start on hosts with a Linux 6.19+ kernel, which the CI runners use. The fix is announced for MongoDB 8.0.37 and 8.3.16. On older kernels they work.
 - **SQL Server `2017-latest`** creates a certificate that Go 1.23 and newer reject (`x509: negative serial number`), so the container never becomes healthy. To use it, run your tests with `GODEBUG=x509negativeserial=1`.
 
+Upgrading from v0.32.0 or older? The minimum Go version and the default version of every preset changed. The [upgrade notes](docs/UPGRADE-NOTES.md) list what you may need to adjust.
+
 It is possible to use Gnomock [directly from Go](https://pkg.go.dev/github.com/orlangure/gnomock#StartCustom) code without any presets. HTTP API only allows to setup containers using presets that exist in this repository.
 
 ## Similar projects
