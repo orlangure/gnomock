@@ -649,9 +649,10 @@ components:
         auth_token:
           type: string
           description: >
-            LocalStack auth token, needed by 2026.x and newer images. When
-            empty, gnomockd uses its own LOCALSTACK_AUTH_TOKEN environment
-            variable, if set. The default version doesn't need a token.
+            LocalStack auth token, needed by 2026.x and newer images. The
+            server doesn't use its own LOCALSTACK_AUTH_TOKEN environment
+            variable, so send the token in every request that needs one. The
+            default version doesn't need a token.
       required:
         - services
       example:

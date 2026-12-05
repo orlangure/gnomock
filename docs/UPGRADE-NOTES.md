@@ -41,9 +41,13 @@ below are the ones that can change behavior or break a build.
 8. **LocalStack.**
    - The default `4.14` is the last image that runs without an auth token and
      will get no updates. 2026.x images need a token: use `WithAuthToken`
-     (JSON `auth_token`), or set `LOCALSTACK_AUTH_TOKEN` on the host.
+     (JSON `auth_token`), or set `LOCALSTACK_AUTH_TOKEN` on the host. Over
+     HTTP only the request's `auth_token` counts: gnomockd doesn't pass its
+     own `LOCALSTACK_AUTH_TOKEN` to containers.
    - The `web` port (8080), served only by LocalStack before 0.11.3, is no
-     longer exposed. Images before 1.3.0 are not supported.
+     longer exposed. Images before 0.11.3 are not supported, and starting one
+     fails right away with an error. Versions 0.11.3 to 1.2.x keep working
+     (0.13.1 is tested).
 9. **MySQL on arm64** uses `library/mysql` instead of `mysql/mysql-server`, the
    same image as amd64. This fixes tags that only `library/mysql` publishes
    (for example `8`), but very old tags (before about 8.0.29) have no arm64 image.

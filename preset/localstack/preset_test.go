@@ -29,7 +29,10 @@ func TestMain(m *testing.M) {
 func TestPreset_s3(t *testing.T) {
 	t.Parallel()
 
-	for _, version := range []string{"3.8", "4.14"} {
+	// 0.13.1 is long past its end of life. It stays here so that tests pinned
+	// to an old version keep working: versions before 1.3.0 need the legacy
+	// health endpoint.
+	for _, version := range []string{"0.13.1", "3.8", "4.14"} {
 		t.Run(version, testS3(version))
 	}
 

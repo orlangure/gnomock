@@ -76,10 +76,10 @@ docker.
 
 `--privileged` may be required on some systems.
 
-To start LocalStack 2026.x containers, pass an auth token either in the
-request (`auth_token` in the localstack preset) or to the server itself with
-`-e LOCALSTACK_AUTH_TOKEN`; the server uses its own variable when a request
-doesn't include a token.
+To start LocalStack 2026.x containers, pass an auth token in the request
+(`auth_token` in the localstack preset). The server never uses its own
+`LOCALSTACK_AUTH_TOKEN` variable: a request that replaces the image or the
+command could read it.
 
 If you use any file-related `gnomock` options, like `WithQueriesFile`, you have
 to make the path you use available inside the container:

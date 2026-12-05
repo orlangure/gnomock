@@ -15,7 +15,11 @@ The default version is `4.14`, the last LocalStack release that runs without
 an auth token. LocalStack 2026.x images need one: pass it with
 `localstack.WithAuthToken(token)`, or set the `LOCALSTACK_AUTH_TOKEN`
 environment variable, which the preset uses when `WithAuthToken` isn't given.
-Images older than 1.3.0 are not supported.
+Over HTTP the token has to be in the request (`auth_token`): the server
+doesn't use its own environment variable.
+
+Older versions keep working down to 0.11.3, and 0.13.1 is tested for that.
+Starting an image older than 0.11.3 fails right away with an error.
 
 ### Testing against local S3
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/moby/moby/client"
 	"github.com/orlangure/gnomock"
+	"github.com/orlangure/gnomock/internal/health"
 	"github.com/orlangure/gnomock/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -104,6 +105,36 @@ func TestGnomock_customHealthcheck(t *testing.T) {
 	}()
 
 	require.Error(t, err)
+}
+
+// TestGnomock_unrecoverableHealthcheck checks that a healthcheck error marked
+// as unrecoverable fails the start right away, without retries until the
+// timeout.
+func TestGnomock_unrecoverableHealthcheck(t *testing.T) {
+	t.Parallel()
+
+	errUnsupported := errors.New("unsupported version")
+	calls := 0
+
+	start := time.Now()
+	container, err := gnomock.StartCustom(
+		testutil.TestImage, gnomock.DefaultTCP(testutil.GoodPort80),
+		gnomock.WithTimeout(time.Minute*5),
+		gnomock.WithHealthCheck(func(context.Context, *gnomock.Container) error {
+			calls++
+
+			return health.Unrecoverable(errUnsupported)
+		}),
+	)
+
+	defer func() {
+		require.NoError(t, gnomock.Stop(container))
+	}()
+
+	require.ErrorIs(t, err, errUnsupported)
+	require.Nil(t, container)
+	require.Equal(t, 1, calls)
+	require.Less(t, time.Since(start), time.Minute*2)
 }
 
 func TestGnomock_initError(t *testing.T) {
