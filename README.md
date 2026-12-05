@@ -140,6 +140,11 @@ Vault | [Go package](https://github.com/orlangure/gnomock/tree/master/preset/vau
 Azurite | [Go package](https://github.com/orlangure/gnomock/tree/master/preset/azurite) | [Reference](https://pkg.go.dev/github.com/orlangure/gnomock/preset/azurite?tab=doc) | `3.37.0` | ✅
 <!-- new presets go here -->
 
+Some of the listed versions are not tested in CI at the moment:
+
+- **MongoDB `8.0` and `8.3`** don't start on hosts with a Linux 6.19+ kernel, which the CI runners use. The fix is announced for MongoDB 8.0.37 and 8.3.16. On older kernels they work.
+- **SQL Server `2017-latest`** creates a certificate that Go 1.23 and newer reject (`x509: negative serial number`), so the container never becomes healthy. To use it, run your tests with `GODEBUG=x509negativeserial=1`.
+
 It is possible to use Gnomock [directly from Go](https://pkg.go.dev/github.com/orlangure/gnomock#StartCustom) code without any presets. HTTP API only allows to setup containers using presets that exist in this repository.
 
 ## Similar projects

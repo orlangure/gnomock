@@ -89,8 +89,12 @@ jobs:
         uses: docker/setup-qemu-action@v4
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+      # The action starts orlangure/gnomock without a tag, so this build needs
+      # the latest tag too. Otherwise the job tests the published image.
       - name: Build orlangure/gnomock image
-        run: task gnomock:build:server
+        run: |
+          task gnomock:build:server
+          docker tag orlangure/gnomock:amd64 orlangure/gnomock:latest
       - name: Start Gnomock server
         uses: gnomock/github-action@master
       - name: Test Gnomock connection
