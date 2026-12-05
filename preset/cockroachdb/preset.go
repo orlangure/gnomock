@@ -14,7 +14,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
+	"time"
 
 	_ "github.com/lib/pq" // postgres driver
 	"github.com/orlangure/gnomock"
@@ -148,7 +150,7 @@ func connect(ctx context.Context, c *gnomock.Container, db string) (*sql.DB, err
 	connStr := fmt.Sprintf(
 		"host=%s port=%d sslmode=disable user=root dbname=%s",
 		c.Host, c.Port(gnomock.DefaultPort), db,
-	)
+	) + connectTimeout(ctx)
 
 	conn, err := sql.Open("postgres", connStr)
 	if err != nil {
@@ -163,4 +165,20 @@ func connect(ctx context.Context, c *gnomock.Container, db string) (*sql.DB, err
 	}
 
 	return conn, nil
+}
+
+// connectTimeout returns a connect_timeout setting that ends at the deadline
+// of ctx. lib/pq honors ctx only while it dials. Without this setting, a
+// server that accepts the connection and then stays silent blocks the startup
+// handshake, and the caller, past gnomock's start timeout.
+func connectTimeout(ctx context.Context) string {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ""
+	}
+
+	// The setting takes whole seconds, and 0 means no timeout.
+	seconds := max(int(math.Ceil(time.Until(deadline).Seconds())), 1)
+
+	return fmt.Sprintf(" connect_timeout=%d", seconds)
 }

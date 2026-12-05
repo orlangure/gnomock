@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/orlangure/gnomock"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,58 @@ func TestConnect_failureClosesPool(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, db)
 		})
+	}
+}
+
+// TestConnect_silentServer checks that the start timeout also bounds the
+// startup handshake: the server accepts the connection and never answers.
+func TestConnect_silentServer(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	accepted := make(chan net.Conn, 1)
+
+	go func() {
+		conn, err := l.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+
+		close(accepted)
+	}()
+
+	defer func() {
+		require.NoError(t, l.Close())
+
+		if conn, ok := <-accepted; ok {
+			require.NoError(t, conn.Close())
+		}
+	}()
+
+	addr, ok := l.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+
+	go func() {
+		db, err := connect(ctx, testContainer(addr), "d")
+		if err == nil {
+			_ = db.Close()
+		}
+
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("connect didn't return after the context deadline")
 	}
 }
 
