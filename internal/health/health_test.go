@@ -2,6 +2,8 @@ package health_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,4 +47,21 @@ func TestHTTPGet(t *testing.T) {
 
 		require.NoError(t, health.HTTPGet(ctx, s.URL))
 	})
+}
+
+func TestUnrecoverable(t *testing.T) {
+	cause := errors.New("unsupported version")
+	err := health.Unrecoverable(cause)
+
+	require.EqualError(t, err, "unsupported version")
+	require.ErrorIs(t, err, cause)
+	require.True(t, health.IsUnrecoverable(err))
+	require.True(t, health.IsUnrecoverable(fmt.Errorf("healthcheck: %w", err)))
+
+	require.False(t, health.IsUnrecoverable(cause))
+	require.False(t, health.IsUnrecoverable(nil))
+
+	// A nil error stays nil: wrapping it would give an error that panics in
+	// Error().
+	require.NoError(t, health.Unrecoverable(nil))
 }

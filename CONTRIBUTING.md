@@ -44,7 +44,8 @@ you follow existing conventions:
 1. [Code Review Comments](https://github.com/golang/go/wiki/CodeReviewComments)
 
 2. Run [`golangci-lint`](https://github.com/golangci/golangci-lint) on your
-   code using [.golangci.yml](.golangci.yml) file
+   code using [.golangci.yml](.golangci.yml) file. `./...` stops at the nested
+   `cmd/cleaner` module, so run `golangci-lint run ./... ./cmd/cleaner/...`
 
 3. Make sure all existing tests/examples pass, and add/modify tests to cover
    your changes
@@ -86,10 +87,8 @@ Gnomock:
 
 1. Update [README](README.md) using the links to the new packages/docs.
 
-1. Add a job to test the new preset to [Github
-   Actions](https://github.com/orlangure/gnomock/blob/master/.github/workflows/test.yaml)
-   and
-   [CircleCI](https://github.com/orlangure/gnomock/blob/master/.circleci/config.yml).
+1. Add the new preset to the `test-preset` matrix in [Github
+   Actions](https://github.com/orlangure/gnomock/blob/master/.github/workflows/test.yaml).
 
 #### Preset Generator
 

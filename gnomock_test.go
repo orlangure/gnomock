@@ -11,6 +11,7 @@ import (
 
 	"github.com/moby/moby/client"
 	"github.com/orlangure/gnomock"
+	"github.com/orlangure/gnomock/internal/health"
 	"github.com/orlangure/gnomock/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -104,6 +105,36 @@ func TestGnomock_customHealthcheck(t *testing.T) {
 	}()
 
 	require.Error(t, err)
+}
+
+// TestGnomock_unrecoverableHealthcheck checks that a healthcheck error marked
+// as unrecoverable fails the start right away, without retries until the
+// timeout.
+func TestGnomock_unrecoverableHealthcheck(t *testing.T) {
+	t.Parallel()
+
+	errUnsupported := errors.New("unsupported version")
+	calls := 0
+
+	start := time.Now()
+	container, err := gnomock.StartCustom(
+		testutil.TestImage, gnomock.DefaultTCP(testutil.GoodPort80),
+		gnomock.WithTimeout(time.Minute*5),
+		gnomock.WithHealthCheck(func(context.Context, *gnomock.Container) error {
+			calls++
+
+			return health.Unrecoverable(errUnsupported)
+		}),
+	)
+
+	defer func() {
+		require.NoError(t, gnomock.Stop(container))
+	}()
+
+	require.ErrorIs(t, err, errUnsupported)
+	require.Nil(t, container)
+	require.Equal(t, 1, calls)
+	require.Less(t, time.Since(start), time.Minute*2)
 }
 
 func TestGnomock_initError(t *testing.T) {
@@ -271,14 +302,17 @@ func TestGnomock_withEntrypoint(t *testing.T) {
 func TestGnomock_witUseLocalImagesFirst(t *testing.T) {
 	t.Parallel()
 
+	// The two images share "redis:7.2", so a local library/redis:7.2 must not
+	// be mistaken for cimg/redis:7.2. Both images are published for amd64 and
+	// arm64 (circleci/mongo:4.4, used before, is amd64 only).
 	const (
-		mongoImage         = "docker.io/library/mongo:4.4"
-		circleciMongoImage = "docker.io/circleci/mongo:4.4"
+		libraryImage    = "docker.io/library/redis:7.2"
+		nonLibraryImage = "docker.io/cimg/redis:7.2"
 	)
 
-	// this block will ensure having a local library/mongo image
+	// this block will ensure having a local library/redis image
 	container, err := gnomock.StartCustom(
-		mongoImage,
+		libraryImage,
 		gnomock.DefaultTCP(testutil.GoodPort80),
 		gnomock.WithUseLocalImagesFirst(),
 	)
@@ -286,12 +320,12 @@ func TestGnomock_witUseLocalImagesFirst(t *testing.T) {
 	require.NotNil(t, container)
 	require.NoError(t, gnomock.Stop(container))
 
-	t.Run("library mongo image", func(t *testing.T) {
+	t.Run("library image", func(t *testing.T) {
 		t.Parallel()
 
 		// this actually uses the local image
 		container, err := gnomock.StartCustom(
-			mongoImage,
+			libraryImage,
 			gnomock.DefaultTCP(testutil.GoodPort80),
 			gnomock.WithUseLocalImagesFirst(),
 		)
@@ -300,11 +334,11 @@ func TestGnomock_witUseLocalImagesFirst(t *testing.T) {
 		require.NoError(t, gnomock.Stop(container))
 	})
 
-	t.Run("circleci mongo image", func(t *testing.T) {
+	t.Run("non-library image with the same name and tag", func(t *testing.T) {
 		t.Parallel()
 
 		container, err := gnomock.StartCustom(
-			circleciMongoImage,
+			nonLibraryImage,
 			gnomock.DefaultTCP(testutil.GoodPort80),
 			gnomock.WithUseLocalImagesFirst(),
 		)
@@ -331,16 +365,20 @@ func TestGnomock_witUseLocalImagesFirst(t *testing.T) {
 func TestGnomock_withExtraHosts(t *testing.T) {
 	t.Parallel()
 
+	// The host name is under the reserved .invalid TLD (RFC 6761), so it
+	// resolves only through the extra hosts entry. A bare name like "test"
+	// can resolve through the CI runner's DNS search domains.
 	const (
 		busyboxImage = "docker.io/library/busybox:1.35.0"
 		retries      = "5"
+		host         = "gnomock-test.invalid"
 	)
 
 	container, err := gnomock.StartCustom(
 		busyboxImage,
 		gnomock.DefaultTCP(testutil.GoodPort80),
-		gnomock.WithExtraHosts([]string{"test:127.0.0.1"}),
-		gnomock.WithCommand("ping", "-c", retries, "test"),
+		gnomock.WithExtraHosts([]string{host + ":127.0.0.1"}),
+		gnomock.WithCommand("ping", "-c", retries, host),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, container)
@@ -349,7 +387,7 @@ func TestGnomock_withExtraHosts(t *testing.T) {
 	container, err = gnomock.StartCustom(
 		busyboxImage,
 		gnomock.DefaultTCP(testutil.GoodPort80),
-		gnomock.WithCommand("ping", "-c", retries, "test"),
+		gnomock.WithCommand("ping", "-c", retries, host),
 	)
 	require.Error(t, err)
 	require.Nil(t, container)
@@ -358,7 +396,7 @@ func TestGnomock_withExtraHosts(t *testing.T) {
 	container, err = gnomock.StartCustom(
 		busyboxImage,
 		gnomock.DefaultTCP(testutil.GoodPort80),
-		gnomock.WithExtraHosts([]string{"test:127.0.0.1"}),
+		gnomock.WithExtraHosts([]string{host + ":127.0.0.1"}),
 		gnomock.WithCommand("ping", "-c", retries, "google.com"),
 	)
 	require.NoError(t, err)

@@ -35,6 +35,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/orlangure/gnomock/internal/health"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 )
@@ -97,7 +98,7 @@ func StartCustom(image string, ports NamedPorts, opts ...Option) (*Container, er
 	}
 
 	g.log.Infow("starting", "image", image, "ports", ports)
-	g.log.Infow("using config", "image", image, "ports", ports, "config", config)
+	g.log.Infow("using config", "image", image, "ports", ports, "config", config.loggable())
 
 	c, err := newContainer(g, image, ports, config)
 	if err != nil {
@@ -312,6 +313,11 @@ func (g *g) wait(ctx context.Context, c *Container, config *Options) error {
 			}
 
 			g.log.Infof("healthcheck failed: %s", err.Error())
+
+			if health.IsUnrecoverable(err) {
+				return err
+			}
+
 			lastErr = err
 		}
 	}

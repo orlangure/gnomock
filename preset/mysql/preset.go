@@ -1,24 +1,17 @@
 // Package mysql provides a Gnomock Preset for MySQL database.
 //
-// This preset uses different docker images for amd64 and arm64 architectures.
-// Even though the versions should be compatible, you should make sure that the
-// tag being used exists in the following repositories:
-//
-// amd64: https://hub.docker.com/_/mysql/
-// arm64: https://hub.docker.com/r/mysql/mysql-server
+// This preset uses the official MySQL image (https://hub.docker.com/_/mysql)
+// on every architecture. Tags older than about 8.0.29 have no arm64 image.
 package mysql
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
-	"log"
 	"os"
-	"sync"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/orlangure/gnomock"
+	"github.com/orlangure/gnomock/internal/mysqllog"
 	"github.com/orlangure/gnomock/internal/registry"
 )
 
@@ -27,10 +20,8 @@ const (
 	defaultPassword = "gnomick"
 	defaultDatabase = "mydb"
 	defaultPort     = 3306
-	defaultVersion  = "8.0.22"
+	defaultVersion  = "9.7"
 )
-
-var setLoggerOnce sync.Once
 
 func init() {
 	registry.Register("mysql", func() gnomock.Preset { return &P{} })
@@ -41,7 +32,7 @@ func init() {
 // optionally set up initial state.
 //
 // When used without any configuration, it creates a superuser `gnomock` with
-// password `gnomick`, and `mydb` database. Default MySQL version is 8.0.22.
+// password `gnomick`, and `mydb` database. Default MySQL version is 9.7 (LTS).
 func Preset(opts ...Option) gnomock.Preset {
 	p := &P{}
 
@@ -62,6 +53,11 @@ type P struct {
 	Version      string   `json:"version"`
 }
 
+// Image returns an image that should be pulled to create this container.
+func (p *P) Image() string {
+	return fmt.Sprintf("docker.io/library/mysql:%s", p.Version)
+}
+
 // Ports returns ports that should be used to access this container.
 func (p *P) Ports() gnomock.NamedPorts {
 	return gnomock.DefaultTCP(defaultPort)
@@ -69,10 +65,7 @@ func (p *P) Ports() gnomock.NamedPorts {
 
 // Options returns a list of options to configure this container.
 func (p *P) Options() []gnomock.Option {
-	setLoggerOnce.Do(func() {
-		// err is always nil for non-nil logger
-		_ = mysqldriver.SetLogger(log.New(io.Discard, "", -1))
-	})
+	mysqllog.Discard()
 
 	p.setDefaults()
 
@@ -88,15 +81,11 @@ func (p *P) Options() []gnomock.Option {
 	return opts
 }
 
-func (p *P) healthcheck(_ context.Context, c *gnomock.Container) error {
+func (p *P) healthcheck(ctx context.Context, c *gnomock.Container) error {
 	addr := c.Address(gnomock.DefaultPort)
 
-	db, err := p.connect(addr)
+	db, err := p.connect(ctx, addr)
 	if err != nil {
-		if db != nil {
-			_ = db.Close()
-		}
-
 		return err
 	}
 
@@ -106,14 +95,14 @@ func (p *P) healthcheck(_ context.Context, c *gnomock.Container) error {
 
 	var one int
 
-	return db.QueryRow(`select 1`).Scan(&one)
+	return db.QueryRowContext(ctx, `select 1`).Scan(&one)
 }
 
 func (p *P) initf() gnomock.InitFunc {
-	return func(_ context.Context, c *gnomock.Container) error {
+	return func(ctx context.Context, c *gnomock.Container) error {
 		addr := c.Address(gnomock.DefaultPort)
 
-		db, err := p.connect(addr)
+		db, err := p.connect(ctx, addr)
 		if err != nil {
 			return err
 		}
@@ -132,7 +121,7 @@ func (p *P) initf() gnomock.InitFunc {
 		}
 
 		for _, q := range p.Queries {
-			_, err = db.Exec(q)
+			_, err = db.ExecContext(ctx, q)
 			if err != nil {
 				return err
 			}
@@ -142,7 +131,7 @@ func (p *P) initf() gnomock.InitFunc {
 	}
 }
 
-func (p *P) connect(addr string) (*sql.DB, error) {
+func (p *P) connect(ctx context.Context, addr string) (*sql.DB, error) {
 	connStr := fmt.Sprintf(
 		"%s:%s@tcp(%s)/%s?multiStatements=true",
 		p.User, p.Password, addr, p.DB,
@@ -153,7 +142,14 @@ func (p *P) connect(addr string) (*sql.DB, error) {
 		return nil, err
 	}
 
-	return db, db.Ping()
+	// The caller owns the pool only on success: closing it here stops the
+	// pool's opener goroutine when the ping fails or ctx expires.
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	return db, nil
 }
 
 func (p *P) setDefaults() {

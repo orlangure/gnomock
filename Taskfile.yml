@@ -9,24 +9,27 @@ tasks:
     env:
       GOMAXPROCS: 2
     cmds:
-      - go test -race -cover -coverprofile=gnomock-cover.txt -coverpkg=./... -v .
+      - go test -race -v .
 
   test:core:gnomockd:
     env:
       GOMAXPROCS: 2
     cmds:
-      - go test -race -cover -coverprofile=gnomockd-cover.txt -coverpkg=./... -v ./internal/gnomockd -run TestGnomockd
+      - go test -race -v ./internal/gnomockd -run TestGnomockd
+      - go test -race -v ./internal/gnomockd -run '^(TestWithOptions|TestStartRequest|TestContainerResponseJSON|TestSwagger|TestSetupLogWriter)'
 
   test:core:internal:
     env:
       GOMAXPROCS: 2
     cmds:
       - |
-        go test -race -cover -coverprofile=internal-cover.txt -v -coverpkg=./... \
+        go test -race -v \
           ./internal/errors \
           ./internal/registry \
           ./internal/cleaner \
-          ./internal/health
+          ./internal/health \
+          ./internal/mysqllog \
+          ./cmd/server
 
   swagger:update-version:
     cmds:
@@ -79,7 +82,7 @@ tasks:
     env:
       DOCKER_BUILDKIT: "1"
     cmds:
-      - docker build --build-arg GOARCH=amd64 --platform linux/amd64 --progress plain --tag orlangure/gnomock:amd64 .
+      - docker build --platform linux/amd64 --progress plain --tag orlangure/gnomock:amd64 .
     status:
       - test -z $release
       - test {{ eq ARCH "amd64" }} == false
@@ -89,7 +92,7 @@ tasks:
     env:
       DOCKER_BUILDKIT: "1"
     cmds:
-      - docker build --build-arg GOARCH=arm64 --platform linux/arm64 --progress plain --tag orlangure/gnomock:arm64 .
+      - docker build --platform linux/arm64 --progress plain --tag orlangure/gnomock:arm64 .
     status:
       - test -z $release
       - test {{ eq ARCH "arm64" }} == false
@@ -101,27 +104,27 @@ tasks:
     cmds:
       - task: gnomock:build:cleaner:amd64
       - task: gnomock:build:cleaner:arm64
-    dir: ./cmd/cleaner
+    dir: .
 
   gnomock:build:cleaner:amd64:
     env:
       DOCKER_BUILDKIT: "1"
     cmds:
-      - docker build --build-arg GOARCH=amd64 --platform linux/amd64 --progress plain --tag orlangure/gnomock-cleaner:amd64 .
+      - docker build --platform linux/amd64 --progress plain --tag orlangure/gnomock-cleaner:amd64 -f cmd/cleaner/Dockerfile .
     status:
       - test -z $release
       - test {{ eq ARCH "amd64" }} == false
-    dir: ./cmd/cleaner
+    dir: .
 
   gnomock:build:cleaner:arm64:
     env:
       DOCKER_BUILDKIT: "1"
     cmds:
-      - docker build --build-arg GOARCH=arm64 --platform linux/arm64 --progress plain --tag orlangure/gnomock-cleaner:arm64 .
+      - docker build --platform linux/arm64 --progress plain --tag orlangure/gnomock-cleaner:arm64 -f cmd/cleaner/Dockerfile .
     status:
       - test -z $release
       - test {{ eq ARCH "arm64" }} == false
-    dir: ./cmd/cleaner
+    dir: .
 
   # to release, set env `release` to true
   gnomock:upload:cleaner:

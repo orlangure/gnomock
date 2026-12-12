@@ -18,7 +18,7 @@ func TestMain(m *testing.M) {
 func TestPreset(t *testing.T) {
 	t.Parallel()
 
-	for _, version := range []string{"8.0.22", "5.7.32"} {
+	for _, version := range []string{"8.4", "9.7", "26.10"} {
 		t.Run(version, testPreset(version))
 	}
 }
