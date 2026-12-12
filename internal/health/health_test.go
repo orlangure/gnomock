@@ -60,4 +60,8 @@ func TestUnrecoverable(t *testing.T) {
 
 	require.False(t, health.IsUnrecoverable(cause))
 	require.False(t, health.IsUnrecoverable(nil))
+
+	// A nil error stays nil: wrapping it would give an error that panics in
+	// Error().
+	require.NoError(t, health.Unrecoverable(nil))
 }

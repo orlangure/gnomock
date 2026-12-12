@@ -40,8 +40,13 @@ func HTTPGet(ctx context.Context, addr string) error {
 
 // Unrecoverable marks err as a healthcheck failure that waiting can't fix,
 // for example a version the preset doesn't support. Gnomock stops waiting for
-// the container as soon as its healthcheck returns such an error.
+// the container as soon as its healthcheck returns such an error. A nil err
+// stays nil.
 func Unrecoverable(err error) error {
+	if err == nil {
+		return nil
+	}
+
 	return unrecoverableError{err}
 }
 
