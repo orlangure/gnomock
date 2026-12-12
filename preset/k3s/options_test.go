@@ -68,6 +68,33 @@ func TestWithVersion(t *testing.T) {
 	}
 }
 
+func TestWithVersion_disableTraefik(t *testing.T) {
+	disabled := []string{"--disable=traefik"}
+
+	tests := []struct {
+		version string
+		flags   []string
+	}{
+		// k3s got the --disable flag after v1.17.0. Older servers don't start
+		// with it.
+		{"v1.0.1", nil},
+		{"v1.17.0", nil},
+		{"v1.17.0-k3s1", nil},
+		{"v1.17.2", disabled},
+		{"v1.26.3-k3s1", disabled},
+		{"v1.37.2-k3s1", disabled},
+		{"latest", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			p, ok := k3s.Preset(k3s.WithVersion(tt.version)).(*k3s.P)
+			assert.True(t, ok)
+			assert.Equal(t, tt.flags, p.K3sServerFlags)
+		})
+	}
+}
+
 func TestServerFlagsAreArguments(t *testing.T) {
 	p := &k3s.P{
 		Port: 48443,
