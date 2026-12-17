@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"strings"
+	"time"
 
 	_ "github.com/lib/pq" // postgres driver
 	"github.com/orlangure/gnomock"
@@ -19,7 +21,7 @@ const (
 	defaultDatabase = "postgres"
 	defaultSSLMode  = "disable"
 	defaultPort     = 5432
-	defaultVersion  = "16.2"
+	defaultVersion  = "18"
 )
 
 func init() {
@@ -31,7 +33,7 @@ func init() {
 // optionally set up initial state.
 //
 // By default, this preset uses `postgres` user with `password` password, with
-// default database `postgres`. Default PostgresQL version is 12.5.
+// default database `postgres`. Default PostgreSQL version is 18.
 func Preset(opts ...Option) gnomock.Preset {
 	p := &P{}
 
@@ -79,7 +81,6 @@ func (p *P) Options() []gnomock.Option {
 	opts := []gnomock.Option{
 		gnomock.WithHealthCheck(p.healthcheck),
 		gnomock.WithEnv("POSTGRES_PASSWORD=" + defaultPassword),
-		gnomock.WithEnv("TZ=" + p.Timezone),
 		gnomock.WithInit(p.initf()),
 	}
 
@@ -90,13 +91,9 @@ func (p *P) Options() []gnomock.Option {
 	return opts
 }
 
-func (p *P) healthcheck(_ context.Context, c *gnomock.Container) error {
-	db, err := connect(c, defaultDatabase)
+func (p *P) healthcheck(ctx context.Context, c *gnomock.Container) error {
+	db, err := connect(ctx, c, defaultDatabase)
 	if err != nil {
-		if db != nil {
-			_ = db.Close()
-		}
-
 		return err
 	}
 
@@ -106,20 +103,20 @@ func (p *P) healthcheck(_ context.Context, c *gnomock.Container) error {
 
 	var one int
 
-	return db.QueryRow(`select 1`).Scan(&one)
+	return db.QueryRowContext(ctx, `select 1`).Scan(&one)
 }
 
 func (p *P) initf() gnomock.InitFunc {
-	return func(_ context.Context, c *gnomock.Container) error {
+	return func(ctx context.Context, c *gnomock.Container) error {
 		if p.DB != defaultDatabase {
-			db, err := connect(c, defaultDatabase)
+			db, err := connect(ctx, c, defaultDatabase)
 			if err != nil {
 				return err
 			}
 
 			defer func() { _ = db.Close() }()
 
-			_, err = db.Exec("create database " + p.DB)
+			_, err = db.ExecContext(ctx, "create database "+p.DB)
 			if err != nil {
 				isDuplicateDB := strings.Contains(err.Error(), fmt.Sprintf(`pq: database "%s" already exists`, p.DB))
 				if !isDuplicateDB {
@@ -128,14 +125,14 @@ func (p *P) initf() gnomock.InitFunc {
 			}
 		}
 
-		db, err := connect(c, p.DB)
+		db, err := connect(ctx, c, p.DB)
 		if err != nil {
 			return err
 		}
 
 		defer func() { _ = db.Close() }()
 
-		if err := p.executeQueries(db); err != nil {
+		if err := p.executeQueries(ctx, db); err != nil {
 			return fmt.Errorf("can't execute setup queries: %w", err)
 		}
 
@@ -153,7 +150,7 @@ func (p *P) setDefaults() {
 	}
 }
 
-func (p *P) executeQueries(db *sql.DB) error {
+func (p *P) executeQueries(ctx context.Context, db *sql.DB) error {
 	if len(p.QueriesFiles) > 0 {
 		for _, f := range p.QueriesFiles {
 			bs, err := os.ReadFile(f) // nolint:gosec
@@ -166,7 +163,7 @@ func (p *P) executeQueries(db *sql.DB) error {
 	}
 
 	for _, q := range p.Queries {
-		_, err := db.Exec(q)
+		_, err := db.ExecContext(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -175,17 +172,40 @@ func (p *P) executeQueries(db *sql.DB) error {
 	return nil
 }
 
-func connect(c *gnomock.Container, db string) (*sql.DB, error) {
+func connect(ctx context.Context, c *gnomock.Container, db string) (*sql.DB, error) {
 	connStr := fmt.Sprintf(
 		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
 		c.Host, c.Port(gnomock.DefaultPort),
 		defaultUser, defaultPassword, db, defaultSSLMode,
-	)
+	) + connectTimeout(ctx)
 
 	conn, err := sql.Open("postgres", connStr)
 	if err != nil {
 		return nil, err
 	}
 
-	return conn, conn.Ping()
+	// The caller owns the pool only on success: closing it here stops the
+	// pool's opener goroutine when the ping fails or ctx expires.
+	if err := conn.PingContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	return conn, nil
+}
+
+// connectTimeout returns a connect_timeout setting that ends at the deadline
+// of ctx. lib/pq honors ctx only while it dials. Without this setting, a
+// server that accepts the connection and then stays silent blocks the startup
+// handshake, and the caller, past gnomock's start timeout.
+func connectTimeout(ctx context.Context) string {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ""
+	}
+
+	// The setting takes whole seconds, and 0 means no timeout.
+	seconds := max(int(math.Ceil(time.Until(deadline).Seconds())), 1)
+
+	return fmt.Sprintf(" connect_timeout=%d", seconds)
 }

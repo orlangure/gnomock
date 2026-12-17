@@ -12,12 +12,19 @@
 // > --name k3s-server-1 \
 // > --hostname k3s-server-1 \
 // > -p 6443:6443 \
-// > -d rancher/k3s:v1.24.10-k3s1 \
+// > -d rancher/k3s:v1.37.2-k3s1 \
 // > server
 // > ```
 //
 // Please make sure to pick a version here:
-// https://hub.docker.com/r/rancher/k3s/tags.
+// https://hub.docker.com/r/rancher/k3s/tags. The default is v1.37.2-k3s1;
+// v1.35, v1.36 and v1.37 are tested.
+//
+// Kubernetes 1.35 and newer (including the default version) refuse to run on
+// hosts that use cgroup v1, so this preset needs a cgroup v2 Docker host. On a
+// cgroup v1 host, add "--kubelet-arg=fail-cgroupv1=false" to the
+// K3sServerFlags field of the preset (versions 1.31 and newer accept it), or
+// pick an older version.
 //
 // Keep in mind that k3s runs in a single docker container, meaning it might be
 // limited in memory, CPU and storage. Also remember that this cluster always
@@ -53,7 +60,7 @@ const (
 	// served over.
 	defaultAPIPort = 48443
 	// defaultVersion is the default k3s version to run.
-	defaultVersion = "v1.26.3-k3s1"
+	defaultVersion = "v1.37.2-k3s1"
 )
 
 const (
@@ -74,16 +81,16 @@ const (
 // kubeconfigHttpd is a representation of the httpd manifest for k3s to
 // automatically apply that will serve the k3s admin kubeconfig at
 // `/kubeconfig.yaml`.
-var kubeconfigHttpd = map[string]interface{}{
+var kubeconfigHttpd = map[string]any{
 	"apiVersion": "v1",
 	"kind":       "Pod",
-	"metadata": map[string]interface{}{
+	"metadata": map[string]any{
 		"name":      "kubeconfig-httpd",
 		"namespace": "kube-system",
 	},
-	"spec": map[string]interface{}{
+	"spec": map[string]any{
 		"hostNetwork": true,
-		"containers": []map[string]interface{}{
+		"containers": []map[string]any{
 			{
 				"name":  "web",
 				"image": "docker.io/library/busybox:latest",
@@ -92,14 +99,14 @@ var kubeconfigHttpd = map[string]interface{}{
 					"-p", strconv.Itoa(kubeconfigPort),
 				},
 				"workingDir": "/var/gnomock/",
-				"ports": []map[string]interface{}{
+				"ports": []map[string]any{
 					{
 						"name":          "http",
 						"containerPort": kubeconfigPort,
 						"protocol":      "TCP",
 					},
 				},
-				"volumeMounts": []map[string]interface{}{
+				"volumeMounts": []map[string]any{
 					{
 						"name":      "kubeconfig-dir",
 						"mountPath": "/var/gnomock/",
@@ -107,10 +114,10 @@ var kubeconfigHttpd = map[string]interface{}{
 				},
 			},
 		},
-		"volumes": []map[string]interface{}{
+		"volumes": []map[string]any{
 			{
 				"name": "kubeconfig-dir",
-				"hostPath": map[string]interface{}{
+				"hostPath": map[string]any{
 					"path": "/var/gnomock/",
 					"type": "Directory",
 				},
@@ -144,7 +151,7 @@ func init() {
 // k3s specific healthcheck function and default k3s image and port. Please
 // note that this preset launches a privileged docker container.
 //
-// By default, this preset sets up k3s v1.19.3.
+// By default, this preset sets up k3s v1.37.2-k3s1 (defaultVersion).
 func Preset(opts ...Option) gnomock.Preset {
 	p := &P{}
 
@@ -201,24 +208,37 @@ func (p *P) Options() []gnomock.Option {
 		httpdManifestPath,
 	)
 
-	k3sServerCmd := fmt.Sprintf(
-		`/bin/k3s server --https-listen-port %d %s`,
+	// The server flags are passed to the shell as arguments ("$@"), not as
+	// script text, so the shell never interprets them.
+	script := fmt.Sprintf(
+		`%s && /bin/k3s server --https-listen-port %d "$@"`,
+		writeHttpdManifestCmd,
 		p.Port,
-		strings.Join(p.K3sServerFlags, " "),
 	)
+	args := append([]string{"-c", script, "k3s"}, serverFlagArgs(p.K3sServerFlags)...)
 
 	opts := []gnomock.Option{
 		gnomock.WithHealthCheck(p.healthcheck),
 		gnomock.WithPrivileged(),
 		gnomock.WithEnv("K3S_KUBECONFIG_OUTPUT=/var/gnomock/kubeconfig.yaml"),
 		gnomock.WithEnv("K3S_KUBECONFIG_MODE=644"),
-		gnomock.WithEntrypoint(
-			"/bin/sh", "-c",
-			fmt.Sprintf(`%s && %s`, writeHttpdManifestCmd, k3sServerCmd),
-		),
+		gnomock.WithEntrypoint("/bin/sh", args...),
 	}
 
 	return opts
+}
+
+// serverFlagArgs splits the server flags into separate arguments on
+// whitespace, like the shell did when the flags were part of the script. A
+// flag and its value can be one entry ("--disable traefik") or two.
+func serverFlagArgs(flags []string) []string {
+	args := make([]string, 0, len(flags))
+
+	for _, flag := range flags {
+		args = append(args, strings.Fields(flag)...)
+	}
+
+	return args
 }
 
 func (p *P) healthcheck(ctx context.Context, c *gnomock.Container) (err error) {

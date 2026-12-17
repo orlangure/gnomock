@@ -9,12 +9,14 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -29,6 +31,10 @@ const (
 	defaultStopTimeoutSec     = 1
 	duplicateContainerPattern = `Conflict. The container name "(?:.+?)" is already in use by container "(\w+)". You have to remove \(or rename\) that container to be able to reuse that name.` // nolint:lll
 	dockerSockAddr            = "/var/run/docker.sock"
+
+	// failedContainerRemoveTimeout bounds the removal of a container that
+	// failed to start.
+	failedContainerRemoveTimeout = 30 * time.Second
 )
 
 var duplicateContainerRegexp = regexp.MustCompile(duplicateContainerPattern)
@@ -69,22 +75,40 @@ func (d *docker) isExistingLocalImage(ctx context.Context, image string) (bool, 
 	}
 
 	for _, img := range result.Items {
-		for _, repoTag := range img.RepoTags {
-			if image == repoTag {
-				return true, nil
-			}
-
-			if !strings.Contains(repoTag, "/") {
-				repoTag = "library/" + repoTag
-			}
-
-			if strings.HasSuffix(image, repoTag) {
-				return true, nil
-			}
+		if hasMatchingRepoTag(image, img.RepoTags) {
+			return true, nil
 		}
 	}
 
 	return false, nil
+}
+
+// hasMatchingRepoTag reports whether any of the local image repoTags names
+// the requested image. Both sides are compared as fully qualified references:
+// "postgres:16", "library/postgres:16" and "docker.io/library/postgres:16"
+// are the same image, and an image with the same path in another registry or
+// namespace is not.
+func hasMatchingRepoTag(image string, repoTags []string) bool {
+	want := qualifiedImage(image)
+
+	for _, repoTag := range repoTags {
+		if qualifiedImage(repoTag) == want {
+			return true
+		}
+	}
+
+	return false
+}
+
+// qualifiedImage returns the image reference with its registry, namespace
+// and tag spelled out. A reference that can't be parsed is returned as is.
+func qualifiedImage(image string) string {
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return image
+	}
+
+	return reference.TagNameOnly(named).String()
 }
 
 func (d *docker) pullImage(ctx context.Context, image string, cfg *Options) error {
@@ -97,16 +121,11 @@ func (d *docker) pullImage(ctx context.Context, image string, cfg *Options) erro
 		return fmt.Errorf("can't pull image: %w", err)
 	}
 
-	defer func() {
-		closeErr := resp.Close()
-
-		if err == nil {
-			err = closeErr
-		}
-	}()
-
-	_, err = io.ReadAll(resp)
-	if err != nil {
+	// The daemon reports most pull failures (unknown tag, denied access,
+	// interrupted download) inside the JSON message stream of a successful
+	// HTTP response. Wait decodes the stream, returns the first reported
+	// error, and closes the response.
+	if err := resp.Wait(ctx); err != nil {
 		return fmt.Errorf("can't read server output: %w", err)
 	}
 
@@ -137,25 +156,67 @@ func (d *docker) startContainer(ctx context.Context, image string, ports NamedPo
 
 	sidecarChan, cleanupCancel := d.setupContainerCleanup(resp.ID, cfg)
 
-	_, err = d.client.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{})
+	container, err := d.runContainer(ctx, resp.ID, ports, sidecarChan)
 	if err != nil {
 		cleanupCancel()
-		return nil, fmt.Errorf("can't start container %s: %w", resp.ID, err)
-	}
+		d.removeFailedContainer(resp.ID, cfg)
 
-	container, err := d.waitForContainerNetwork(ctx, resp.ID, ports)
-	if err != nil {
-		cleanupCancel()
-		return nil, fmt.Errorf("container network isn't ready: %w", err)
-	}
-
-	if sidecar, ok := <-sidecarChan; ok {
-		container.ID = generateID(container.ID, sidecar)
+		return nil, err
 	}
 
 	d.log.Infow("container started", "container", container)
 
 	return container, nil
+}
+
+// runContainer starts a created container, and waits for its network and for
+// its cleanup sidecar.
+func (d *docker) runContainer(
+	ctx context.Context,
+	id string,
+	ports NamedPorts,
+	sidecarChan <-chan string,
+) (*Container, error) {
+	_, err := d.client.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("can't start container %s: %w", id, err)
+	}
+
+	container, err := d.waitForContainerNetwork(ctx, id, ports)
+	if err != nil {
+		return nil, fmt.Errorf("container network isn't ready: %w", err)
+	}
+
+	// The sidecar starts with its own context and timeout (it has to outlive
+	// this call), so a slow sidecar must not hold the start past its deadline.
+	select {
+	case sidecar, ok := <-sidecarChan:
+		if ok {
+			container.ID = generateID(container.ID, sidecar)
+		}
+	case <-ctx.Done():
+		return nil, fmt.Errorf("container cleanup isn't ready: %w", ctx.Err())
+	}
+
+	return container, nil
+}
+
+// removeFailedContainer removes a container that was created but didn't
+// start. Nothing else would do it: the caller gets no container to stop, and
+// the cleanup sidecar may not be running yet. In debug mode the container is
+// kept for inspection, like a container that fails later during the start.
+func (d *docker) removeFailedContainer(id string, cfg *Options) {
+	if cfg.Debug {
+		return
+	}
+
+	// The start context may be expired or canceled already.
+	ctx, cancel := context.WithTimeout(context.Background(), failedContainerRemoveTimeout)
+	defer cancel()
+
+	if err := d.removeContainer(ctx, id); err != nil {
+		d.log.Warnw("can't remove a container that failed to start", "container", id, "error", err)
+	}
 }
 
 func (d *docker) setupContainerCleanup(id string, cfg *Options) (chan string, context.CancelFunc) {
@@ -252,24 +313,27 @@ func (d *docker) waitForContainerNetwork(ctx context.Context, id string, ports N
 			d.log.Infow("waiting for port allocation", "container", id)
 
 			if len(boundNamedPorts) == len(ports) {
-				var gateway string
-
-				for _, ep := range inspectResult.Container.NetworkSettings.Networks {
-					if ep != nil && ep.Gateway.IsValid() {
-						gateway = ep.Gateway.String()
-						break
-					}
-				}
-
 				return &Container{
 					ID:      id,
 					Host:    d.hostAddr(),
 					Ports:   boundNamedPorts,
-					gateway: gateway,
+					gateway: containerGateway(inspectResult.Container.NetworkSettings.Networks),
 				}, nil
 			}
 		}
 	}
+}
+
+// containerGateway returns the gateway address of the first container network
+// endpoint that has a valid gateway, or an empty string if there is none.
+func containerGateway(networks map[string]*network.EndpointSettings) string {
+	for _, ep := range networks {
+		if ep != nil && ep.Gateway.IsValid() {
+			return ep.Gateway.String()
+		}
+	}
+
+	return ""
 }
 
 func (d *docker) exposedPorts(namedPorts NamedPorts) network.PortSet {
@@ -346,7 +410,7 @@ func (d *docker) createContainer(
 		containerConfig.Entrypoint = cfg.Entrypoint
 	}
 
-	mounts := []mount.Mount{}
+	mounts := make([]mount.Mount, 0, len(cfg.HostMounts))
 	for src, dst := range cfg.HostMounts {
 		mounts = append(mounts, mount.Mount{
 			Type:   mount.TypeBind,
@@ -376,11 +440,10 @@ func (d *docker) createContainer(
 		return &resp, nil
 	}
 
-	matches := duplicateContainerRegexp.FindStringSubmatch(err.Error())
-	if len(matches) == 2 {
-		d.log.Infow("duplicate container found, stopping", "container", matches[1])
+	if duplicateID := duplicateContainerID(err, cfg.ContainerName); duplicateID != "" {
+		d.log.Infow("duplicate container found, stopping", "container", duplicateID)
 
-		_, err = d.client.ContainerRemove(ctx, matches[1], client.ContainerRemoveOptions{
+		_, err = d.client.ContainerRemove(ctx, duplicateID, client.ContainerRemoveOptions{
 			Force: true,
 		})
 		if err != nil {
@@ -391,6 +454,24 @@ func (d *docker) createContainer(
 	}
 
 	return &resp, err
+}
+
+// duplicateContainerID returns the container to remove when a container
+// create failed because another container already uses the requested name, or
+// an empty string for any other error. The daemon reports a name conflict as
+// a conflict error (HTTP 409) whose message names the existing container's ID.
+// If the message doesn't match the known format, the name is returned
+// instead: the daemon accepts it in place of an ID.
+func duplicateContainerID(err error, name string) string {
+	if name == "" || !cerrdefs.IsConflict(err) {
+		return ""
+	}
+
+	if matches := duplicateContainerRegexp.FindStringSubmatch(err.Error()); len(matches) == 2 {
+		return matches[1]
+	}
+
+	return name
 }
 
 func (d *docker) findReusableContainer(
@@ -409,16 +490,34 @@ func (d *docker) findReusableContainer(
 			Add("ancestor", image).
 			Add("status", "running"),
 	})
-	if err != nil || len(result.Items) < 1 {
+	if err != nil {
 		return nil, false, err
 	}
 
-	container, err := d.waitForContainerNetwork(ctx, result.Items[0].ID, ports)
+	id := containerIDByName(result.Items, cfg.ContainerName)
+	if id == "" {
+		return nil, false, nil
+	}
+
+	container, err := d.waitForContainerNetwork(ctx, id, ports)
 	if err != nil {
 		return nil, false, err
 	}
 
 	return container, true, nil
+}
+
+// containerIDByName returns the ID of the container called exactly name, or
+// an empty string. The daemon's name filter matches substrings, so a lookup
+// of "db" also lists "db-backup".
+func containerIDByName(containers []container.Summary, name string) string {
+	for _, c := range containers {
+		if slices.Contains(c.Names, "/"+name) {
+			return c.ID
+		}
+	}
+
+	return ""
 }
 
 func (d *docker) boundNamedPorts(inspectResp container.InspectResponse, namedPorts NamedPorts) (NamedPorts, error) {
@@ -516,6 +615,11 @@ func (d *docker) hostAddr() string {
 	return localhostAddr
 }
 
+// isDeletionAlreadyInProgessError reports whether a forced container remove
+// failed only because the daemon is already removing that container. The
+// daemon reports it as a conflict error (HTTP 409); the API has no more
+// specific error type, so the message identifies the case.
 func isDeletionAlreadyInProgessError(err error, id string) bool {
-	return err.Error() == fmt.Sprintf("Error response from daemon: removal of container %s is already in progress", id)
+	return cerrdefs.IsConflict(err) &&
+		strings.Contains(err.Error(), fmt.Sprintf("removal of container %s is already in progress", id))
 }

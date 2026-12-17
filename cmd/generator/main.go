@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/format"
 	"log"
 	"os"
 	"path"
@@ -23,8 +24,6 @@ const (
 	readmePlaceholder = `<!-- new presets go here -->
 `
 	ciTestPlaceholder = `### preset tests go here
-`
-	circleciJobsPlaceholder = `### circleci jobs go here
 `
 )
 
@@ -92,10 +91,6 @@ func generate() error {
 		}
 
 		if err := github(pp); err != nil {
-			return err
-		}
-
-		if err := circleci(pp); err != nil {
 			return err
 		}
 	}
@@ -172,11 +167,11 @@ func gnomockdPkg(params presetParams) error {
 		}
 	}()
 
-	if err := json.NewEncoder(presetFile).Encode(map[string]interface{}{
-		"preset": map[string]interface{}{
+	if err := json.NewEncoder(presetFile).Encode(map[string]any{
+		"preset": map[string]any{
 			"version": "latest",
 		},
-		"options": map[string]interface{}{},
+		"options": map[string]any{},
 	}); err != nil {
 		return fmt.Errorf("can't write into preset file: %w", err)
 	}
@@ -211,13 +206,41 @@ func gnomockdPkg(params presetParams) error {
 // registry adds the new preset to gnomockd preset registry so that it becomes
 // available over HTTP.
 func registry(params presetParams) error {
+	presetsFile := path.Join("cmd", "server", "presets.go")
+
 	if err := replacePlaceholder(
-		path.Join("cmd", "server", "presets.go"),
+		presetsFile,
 		"cmd/generator/templates/cmd/server/presets.go.template",
 		registryPlaceholder,
 		params,
 	); err != nil {
 		return fmt.Errorf("can't generate registry code: %w", err)
+	}
+
+	// the new import is appended at the end; gofmt sorts it into place
+	if err := formatGoFile(presetsFile); err != nil {
+		return fmt.Errorf("can't format registry code: %w", err)
+	}
+
+	return nil
+}
+
+// formatGoFile rewrites a Go source file the way gofmt would.
+//
+// nolint:gosec
+func formatGoFile(file string) error {
+	bs, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("can't read %s: %w", file, err)
+	}
+
+	formatted, err := format.Source(bs)
+	if err != nil {
+		return fmt.Errorf("can't format %s: %w", file, err)
+	}
+
+	if err := os.WriteFile(file, formatted, 0o644); err != nil {
+		return fmt.Errorf("can't write %s: %w", file, err)
 	}
 
 	return nil
@@ -265,30 +288,6 @@ func github(params presetParams) error {
 		ciTestPlaceholder,
 		params,
 	)
-}
-
-func circleci(params presetParams) error {
-	circleciPath := path.Join(".circleci", "config.yml")
-
-	if err := replacePlaceholder(
-		circleciPath,
-		"cmd/generator/templates/.circleci/config.yml.template",
-		ciTestPlaceholder,
-		params,
-	); err != nil {
-		return fmt.Errorf("can't create circleci job: %w", err)
-	}
-
-	if err := replacePlaceholder(
-		circleciPath,
-		"cmd/generator/templates/.circleci/jobs.template",
-		circleciJobsPlaceholder,
-		params,
-	); err != nil {
-		return fmt.Errorf("can't add circleci job to config.yml: %w", err)
-	}
-
-	return nil
 }
 
 // replacePlaceholder replaces `placeholder` in `targetFile` with the result of

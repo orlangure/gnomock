@@ -2,6 +2,7 @@ package vault_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/vault/api"
@@ -19,7 +20,7 @@ func TestMain(m *testing.M) {
 func TestPreset(t *testing.T) {
 	t.Parallel()
 
-	for _, version := range []string{"1.13", "1.12", "1.11", "1.10", "latest"} {
+	for _, version := range []string{"2.2"} {
 		t.Run(version, testPreset(version, "root-token"))
 	}
 }
@@ -97,15 +98,7 @@ path "secret/metadata/*" {
 		policies, err := cli.Sys().ListPolicies()
 		require.NoError(t, err)
 
-		found = false
-
-		for _, p := range policies {
-			if p == "policy1" {
-				found = true
-
-				break
-			}
-		}
+		found = slices.Contains(policies, "policy1")
 
 		require.True(t, found, "policy %s was not created", "policy1")
 	}
